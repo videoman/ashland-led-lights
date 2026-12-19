@@ -1,6 +1,43 @@
-# Driving the string with WLED (GLEDOPTO Elite 1D2P-EXMU)
+# Driving the string with WLED (GLEDOPTO controllers)
 
-GLEDOPTO Elite controllers ship with WLED preconfigured for their own board. **Keep the factory data GPIO, relay, button and mic pin assignments.** Screenshot each config page before changing anything.
+Tested on a GLEDOPTO ESP32 WLED controller (product page referenced: [GL-C-620WL](https://www.gledopto.com/gl-c-620wl.html); originally planned on an Elite 1D2P-EXMU).
+
+GLEDOPTO controllers ship with WLED preconfigured for their own board. **Keep the factory relay, button and mic pin assignments. Change only the LED data pin to IO13** (see below). Screenshot each config page before changing anything.
+
+## Data pin: use IO13 (3.3 V), not IO16 (5 V)
+
+**Confirmed working: IO13. Not working: IO16.**
+
+| Pin | Path on board | Data HIGH level | Result |
+|---|---|---|---|
+| IO16 (main LED terminal) | Through onboard level shifter | ~5 V (expected) | String did not decode the data |
+| IO13 (DIY / expansion GPIO) | Raw ESP32 GPIO | 3.3 V | Works |
+
+### Why (working theory)
+
+- GLEDOPTO's main LED terminals typically pass the ESP32 signal through a buffer that outputs ~5 V logic. IO13 is the bare ESP32 pin at 3.3 V.
+- WS2812-class ICs accept data up to about **VDD + 0.5 V**. Cheap fairy-light strings often run their ICs at ~3–4 V (series dropper resistor, or voltage drop along the thin wire). A 5 V data HIGH then exceeds the input limit and forward-biases the first IC's input clamp diode, which corrupts decoding and can back-power the IC through its data pin.
+- Supporting evidence: with an IC at a true 5 V, a valid HIGH needs ≥ 0.7 × VDD ≈ 3.5 V, so 3.3 V data would be marginal or fail. Since 3.3 V decodes cleanly, the ICs are most likely running at roughly ≤ 4.7 V.
+- The stock Ashland controller bit-bangs the line from its MCU, which most likely drives 3.3 V logic as well.
+
+### To confirm (scope)
+
+Record results here when measured:
+
+| Measurement | Value |
+|---|---|
+| V+ to GND at first bulb, string lit | _TBD_ |
+| Stock Ashland controller DO, HIGH level | _TBD_ |
+| GLEDOPTO IO16, HIGH level | _TBD_ (expected ~5 V) |
+| GLEDOPTO IO13, HIGH level | _TBD_ (expected ~3.3 V) |
+
+Scope setup: DC coupled, ~1 V/div, ~500 ns/div, ground clipped at the controller. If IO16's HIGH > first-bulb V+ + ~0.5 V, the theory is confirmed.
+
+### Notes
+
+- **Check the first bulb** if the string was driven from IO16 for any length of time: over-voltage on DIN usually damages the first IC first. Make sure it still lights and passes data downstream.
+- **IO13 is unbuffered.** Fine for a short lead. For longer data runs, add a **100–330 Ω series resistor** close to IO13 to tame ringing, and keep the ground solid.
+- In WLED, set the LED output's data GPIO to **13** (Config → LED Preferences). If IO13 was assigned to a button/sensor in the factory config, clear that assignment first.
 
 ## Before connecting: power
 
@@ -14,7 +51,7 @@ GLEDOPTO Elite controllers ship with WLED preconfigured for their own board. **K
 | LED type | WS281x | Timing matches WS2812B; WLED's 800 kHz output is compatible |
 | **Color order** | **BGR** | Byte 0 = B, byte 1 = G, byte 2 = R (see `PROTOCOL.md`) |
 | Length | 200 to start | Stock controller sends 200; adjust after the test below |
-| Data GPIO | Factory default | Use the output terminal it is mapped to |
+| **Data GPIO** | **13** | 3.3 V raw GPIO. Do not use IO16 (5 V level-shifted) — see above |
 | Second output | Disable / length 0 if unused | "2P" = two ports |
 | Max current (ABL) | Original adapter rating minus ~20% | Thin wire |
 | LED current | WS2812 (55 mA) or lower | Fairy-light dies are often 20–30 mA at full white |
@@ -43,7 +80,7 @@ WLED drives all pixels evenly. The stock controller ramped brightness along the 
 
 ## Verify
 
-Put the DSLogic on the GLEDOPTO data output (ground connected) and run:
+Put the DSLogic on IO13 (ground connected) and run:
 
 ```bash
 python3 dsl_ws281x_decode.py wled-red.dsl --order BGR --timing
